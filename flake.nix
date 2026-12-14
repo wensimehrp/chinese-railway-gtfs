@@ -90,6 +90,7 @@
             pkgs.gleam
             pkgs.erlang
             pkgs.rebar3
+            pkgs.gcc
           ];
         };
       }

@@ -3,7 +3,6 @@
 # /// script
 # requires-python = ">=3.14"
 # dependencies = [
-#   "pygcj",
 #   "tqdm",
 # ]
 # ///
@@ -32,24 +31,81 @@ Conventions (see README):
 
 from __future__ import annotations
 
+import atexit
 import csv
+import ctypes
 import itertools
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
 import zipfile
 from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pygcj.pygcj import GCJProj
 from tqdm import tqdm
 
-gcj_proj = GCJProj()
+CONVCOORD_SRC = Path(__file__).with_name("convcoord.c")
+
+
+def _load_convcoord():
+    """Compile convcoord.c into a shared library and expose ``gcj2wgs``."""
+    compiler = os.environ.get("CC") or next(
+        (found for name in ("gcc", "cc") if (found := shutil.which(name))),
+        None,
+    )
+    if compiler is None:
+        raise RuntimeError("no C compiler found (set CC) to build convcoord.c")
+
+    build_dir = tempfile.mkdtemp(prefix="convcoord-")
+    atexit.register(shutil.rmtree, build_dir, ignore_errors=True)
+    lib_path = Path(build_dir) / "libconvcoord.so"
+    result = subprocess.run(
+        [
+            compiler,
+            "-shared",
+            "-fPIC",
+            "-O2",
+            "-o",
+            str(lib_path),
+            str(CONVCOORD_SRC),
+            "-lm",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"failed to compile {CONVCOORD_SRC}: {result.stderr.strip()}"
+        )
+
+    lib = ctypes.CDLL(str(lib_path))
+    lib.gcj2wgs.argtypes = [
+        ctypes.c_double,
+        ctypes.c_double,
+        ctypes.POINTER(ctypes.c_double),
+        ctypes.POINTER(ctypes.c_double),
+    ]
+    lib.gcj2wgs.restype = None
+    return lib
+
+
+_convcoord = _load_convcoord()
+_wgs_lat = ctypes.c_double()
+_wgs_lng = ctypes.c_double()
+_wgs_lat_ptr = ctypes.byref(_wgs_lat)
+_wgs_lng_ptr = ctypes.byref(_wgs_lng)
+
+
+def gcj_to_wgs(lat: float, lng: float) -> tuple[float, float]:
+    """Convert GCJ-02 ``(lat, lng)`` to WGS84 using the C module."""
+    _convcoord.gcj2wgs(lat, lng, _wgs_lat_ptr, _wgs_lng_ptr)
+    return _wgs_lat.value, _wgs_lng.value
 
 
 DB_PATH = Path("railgo.sqlite")
@@ -206,19 +262,15 @@ def write_report(path: Path, lines: list[str]) -> None:
 
 
 def _convert_shape(item):
-    """Convert one shape's GCJ-02 points to WGS84 (runs in a worker process)."""
+    """Convert one shape's GCJ-02 points to WGS84."""
     shape_id, points = item
-    return shape_id, [gcj_proj.gcj_to_wgs(point[1], point[0]) for point in points]
+    return shape_id, [gcj_to_wgs(point[1], point[0]) for point in points]
 
 
 def write_shapes(path: Path, shape_points: list[tuple[str, list]]) -> None:
-    """Write shapes.txt, converting GCJ-02 -> WGS84 across all CPU cores.
-
-    The conversion is pure-Python CPU work, so it is spread over processes;
-    threads would just fight the GIL.
-    """
+    """Write shapes.txt, converting GCJ-02 -> WGS84 in the C module."""
     points = sum(len(shape) for _, shape in shape_points)
-    debug(f"shapes: converting {points} point(s) on {os.cpu_count() or 1} core(s)")
+    debug(f"shapes: converting {points} point(s)")
     with path.open("w", encoding=ENCODING, newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -226,13 +278,12 @@ def write_shapes(path: Path, shape_points: list[tuple[str, list]]) -> None:
         )
         if not shape_points:
             return
-        with ProcessPoolExecutor() as pool:
-            results = pool.map(_convert_shape, shape_points, chunksize=8)
-            for shape_id, converted in tqdm(
-                results, total=len(shape_points), desc="converting shapes", unit="shape"
-            ):
-                for seq, (lat, lon) in enumerate(converted, start=1):
-                    writer.writerow([shape_id, lat, lon, seq])
+        results = map(_convert_shape, shape_points)
+        for shape_id, converted in tqdm(
+            results, total=len(shape_points), desc="converting shapes", unit="shape"
+        ):
+            for seq, (lat, lon) in enumerate(converted, start=1):
+                writer.writerow([shape_id, lat, lon, seq])
 
 
 def build(
