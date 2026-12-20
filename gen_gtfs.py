@@ -23,7 +23,8 @@ Writes (into export/):
                     coordinate gaps, consumed by the coordinate-report issue.
 
 Conventions (see README):
-  * ``route_id`` is the train's number (its ``trip_short_name``).
+  * ``route_id`` is the train's ``numberFull`` list joined with ``/`` (falling
+    back to its number when the list is empty).
   * Stop times roll past 24:00:00 for stops on the following days.
   * Run days are encoded in calendar_dates.txt (``exception_type=1``); there is
     no calendar.txt, so a service runs exactly on the listed dates.
@@ -167,20 +168,20 @@ def read_trains(conn: sqlite3.Connection) -> list[dict]:
     skipped = 0
     total = conn.execute("select count(*) from trains").fetchone()[0]
     rows = conn.execute(
-        "select code, number, type, timetable, rundays, route from trains"
+        "select code, number, numberFull, timetable, rundays, route from trains"
     )
-    rows = conn.execute("select code, number, timetable, rundays, route from trains")
     for row in tqdm(rows, total=total, desc="reading trains", unit="train"):
         timetable = _loads(row["timetable"])
         rundays = _loads(row["rundays"])
         if len(timetable) < 2 or not rundays:
             skipped += 1
             continue
+        number_full = _loads(row["numberFull"]) or [row["number"]]
         trains.append(
             {
                 "code": row["code"],
                 "number": row["number"],
-                "route_id": row["number"],
+                "route_id": "/".join(str(number) for number in number_full),
                 "timetable": timetable,
                 "rundays": rundays,
                 "route_text": row["route"] or "",

@@ -30,8 +30,8 @@ Station coordinate data are obtained from
 导入车站坐标时请注意坐标系。
 
 中国铁路跨线车较多。虽然 GTFS 标准中规定每一个 trip（车次）必须有路线 ID，考虑到
-跨线车数量庞大，本仓库发布的 GTFS 中，车次的路线 ID 固定为车次，如“G1”、
-“1356”、“T3267”等。
+跨线车数量庞大，本仓库发布的 GTFS 中，车次的路线 ID 为该车次所有车次号以斜杠拼接，
+如“G1”、“1356”、“T3267”、“Z365/Z368”等。
 
 Station coordinates follow GTFS specifications and uses WGS84 **instead of
 GCJ-02.** Please use the correct coordinate system when importing the data.
@@ -39,5 +39,5 @@ GCJ-02.** Please use the correct coordinate system when importing the data.
 China Railway runs through services regularly. The GTFS standard
 specification requires each trip to have a route ID. Considering
 the amount of through trains in the CR system, the route ID of trips
-in the GTFS files released by this repo will be the trip's short name
-instead of route ID, e.g. "G1", "1356", "T3267".
+in the GTFS files released by this repo will be all of the train's
+numbers joined with a slash, e.g. "G1", "1356", "T3267", "Z365/Z368".
